@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Spider Clock</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+ 
+  body {
+    width: 100vw; height: 100vh;
+    background: #111;
+    overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+ 
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+ 
+<script>
+'use strict';
+ 
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+let W, H, CX, CY, R;
+ 
+function resize() {
+  W = canvas.width  = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+  CX = W / 2; CY = H / 2;
+  R  = Math.min(W, H) * 0.38;
+}
+resize();
+window.addEventListener('resize', resize);
+ 
+// ─── Utilities ────────────────────────────────────────────────
+const TAU = Math.PI * 2;
+ 
+function polar(cx, cy, r, a) {
+  return { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r };
+}
+ 
+// ─── Background ───────────────────────────────────────────────
+function drawBackground() {
+  // Dark charcoal gradient
+  const bg = ctx.createRadialGradient(CX, CY, 0, CX, CY, Math.max(W, H));
+  bg.addColorStop(0,   '#1e1e1e');
+  bg.addColorStop(0.5, '#141414');
+  bg.addColorStop(1,   '#0a0a0a');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+ 
+  // Subtle texture vignette
+  const vg = ctx.createRadialGradient(CX, CY, R * 0.5, CX, CY, Math.max(W, H) * 0.8);
+  vg.addColorStop(0,   'transparent');
+  vg.addColorStop(1,   'rgba(0,0,0,0.7)');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, W, H);
+}
+ 
+// ─── Clock Numbers ────────────────────────────────────────────
+function drawNumbers() {
+  ctx.save();
+  ctx.textAlign    = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 1; i <= 12; i++) {
+    const a  = (i / 12) * TAU - TAU / 4;
+    const nr = R * 0.84;
+    const p  = polar(CX, CY, nr, a);
+    const sz = R * 0.16;   // 2× bigger
+ 
+    ctx.font = `bold ${sz}px 'Georgia', serif`;
+ 
+    // Outer glow pass
+    ctx.shadowColor = 'rgba(200,220,255,0.55)';
+    ctx.shadowBlur  = 18;
+    ctx.fillStyle   = 'rgba(200,210,230,0.55)';
+    ctx.fillText(i, p.x, p.y);
+ 
+    // Crisp bright pass
+    ctx.shadowBlur  = 0;
+    ctx.fillStyle   = 'rgba(230,235,255,0.82)';
+    ctx.fillText(i, p.x, p.y);
+  }
+  ctx.restore();
+}
+ 
+// ─── Gear-shaped spiderweb ────────────────────────────────────
+function drawGearWeb(cx, cy, outerR, innerR, teethCount, webRings, rotation, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = 'rgba(220,220,220,0.55)';
+  ctx.lineWidth   = 0.6;
+  ctx.shadowColor = 'rgba(255,255,255,0.3)';
+  ctx.shadowBlur  = 3;
+ 
+  // Gear outline
+  ctx.beginPath();
+  for (let i = 0; i < teethCount * 2; i++) {
+    const a = (i / (teethCount * 2)) * TAU + rotation;
+    const r = i % 2 === 0 ? outerR : innerR;
+    const x = cx + Math.cos(a) * r;
+    const y = cy + Math.sin(a) * r;
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.stroke();
+ 
+  // Concentric web rings inside gear
+  for (let ring = 1; ring <= webRings; ring++) {
+    const rr = innerR * (ring / webRings) * 0.9;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rr, 0, TAU);
+    ctx.stroke();
+  }
+ 
+  // Web spokes
+  const spokeCount = teethCount;
+  for (let i = 0; i < spokeCount; i++) {
+    const a = (i / spokeCount) * TAU + rotation;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * innerR * 0.92, cy + Math.sin(a) * innerR * 0.92);
+    ctx.stroke();
+  }
+ 
+  // Cross-web lines (connecting rings at spokes)
+  for (let ring = 1; ring <= webRings; ring++) {
+    const rr = innerR * (ring / webRings) * 0.9;
+    for (let i = 0; i < spokeCount; i++) {
+      const a1 = (i / spokeCount) * TAU + rotation;
+      const a2 = ((i + 1) / spokeCount) * TAU + rotation;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a1) * rr, cy + Math.sin(a1) * rr);
+      ctx.lineTo(cx + Math.cos(a2) * rr, cy + Math.sin(a2) * rr);
+      ctx.stroke();
+    }
+  }
+ 
+  // Inner hub circle
+  ctx.beginPath();
+  ctx.arc(cx, cy, innerR * 0.08, 0, TAU);
+  ctx.stroke();
+ 
+  ctx.restore();
+}
+ 
+// ─── Main web behind spider ───────────────────────────────────
+function drawMainWeb(t) {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(200,200,200,0.18)';
+  ctx.lineWidth   = 0.7;
+ 
+  const spokeCount = 12;
+  const ringCount  = 8;
+ 
+  // Spokes
+  for (let i = 0; i < spokeCount; i++) {
+    const a = (i / spokeCount) * TAU;
+    ctx.beginPath();
+    ctx.moveTo(CX, CY);
+    ctx.lineTo(CX + Math.cos(a) * R * 1.1, CY + Math.sin(a) * R * 1.1);
+    ctx.stroke();
+  }
+ 
+  // Concentric hexagonal-ish rings
+  for (let ring = 1; ring <= ringCount; ring++) {
+    const rr = R * 0.08 + R * (ring / ringCount) * 0.92;
+    ctx.beginPath();
+    for (let i = 0; i <= spokeCount; i++) {
+      const a = (i / spokeCount) * TAU;
+      const jitter = Math.sin(a * 3 + t * 0.5 + ring) * rr * 0.018;
+      const x = CX + Math.cos(a) * (rr + jitter);
+      const y = CY + Math.sin(a) * (rr + jitter);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
+ 
+  ctx.restore();
+}
+ 
+// ─── Spider Body ──────────────────────────────────────────────
+function drawSpider(cx, cy, size, t) {
+  ctx.save();
+ 
+  const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, size * 2.5);
+  glow.addColorStop(0,   'rgba(255,255,255,0.15)');
+  glow.addColorStop(0.5, 'rgba(255,255,255,0.04)');
+  glow.addColorStop(1,   'transparent');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(cx, cy, size * 2.5, 0, TAU); ctx.fill();
+ 
+  // === LEGS ===
+  const legPairs = [
+    // [startAngle, controlX multiplier, controlY multiplier, endAngle, endR]
+    { side: -1, topY: -0.1, angles: [ -0.72, -0.52, -0.32, -0.12 ] },
+    { side:  1, topY: -0.1, angles: [  0.72,  0.52,  0.32,  0.12 ] },
+  ];
+ 
+  ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+  ctx.lineWidth   = size * 0.055;
+  ctx.lineCap     = 'round';
+  ctx.shadowColor = 'rgba(255,255,255,0.6)';
+  ctx.shadowBlur  = 8;
+ 
+  // 8 legs, 4 per side
+  const legAngles = [
+    // left legs (pointing up-left to down-left)
+    { baseA: -2.0,  midA: -2.4,  endA: -1.8,  baseR: 0.45, midR: 1.2, endR: 1.55 },
+    { baseA: -1.55, midA: -1.7,  endA: -1.1,  baseR: 0.45, midR: 1.1, endR: 1.5  },
+    { baseA: -1.1,  midA: -0.9,  endA: -0.5,  baseR: 0.45, midR: 1.0, endR: 1.45 },
+    { baseA: -0.65, midA: -0.3,  endA:  0.1,  baseR: 0.45, midR: 1.0, endR: 1.4  },
+    // right legs
+    { baseA:  Math.PI + 2.0,  midA: Math.PI + 2.4,  endA: Math.PI + 1.8,  baseR: 0.45, midR: 1.2, endR: 1.55 },
+    { baseA:  Math.PI + 1.55, midA: Math.PI + 1.7,  endA: Math.PI + 1.1,  baseR: 0.45, midR: 1.1, endR: 1.5  },
+    { baseA:  Math.PI + 1.1,  midA: Math.PI + 0.9,  endA: Math.PI + 0.5,  baseR: 0.45, midR: 1.0, endR: 1.45 },
+    { baseA:  Math.PI + 0.65, midA: Math.PI + 0.3,  endA: Math.PI - 0.1,  baseR: 0.45, midR: 1.0, endR: 1.4  },
+  ];
+ 
+  legAngles.forEach((leg, i) => {
+    const breathe = Math.sin(t * 1.2 + i * 0.7) * size * 0.04;
+    const bx = cx + Math.cos(leg.baseA) * size * leg.baseR;
+    const by = cy + Math.sin(leg.baseA) * size * leg.baseR;
+    const mx = cx + Math.cos(leg.midA)  * size * leg.midR  + breathe;
+    const my = cy + Math.sin(leg.midA)  * size * leg.midR  + breathe;
+    const ex = cx + Math.cos(leg.endA)  * size * leg.endR;
+    const ey = cy + Math.sin(leg.endA)  * size * leg.endR;
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.quadraticCurveTo(mx, my, ex, ey);
+    ctx.stroke();
+  });
+ 
+  // === ABDOMEN ===
+  const abdY = cy + size * 0.52;
+  const abdR = size * 0.52;
+  const abdGrad = ctx.createRadialGradient(cx - abdR*0.2, abdY - abdR*0.3, abdR*0.1, cx, abdY, abdR);
+  abdGrad.addColorStop(0,   '#f0f0f0');
+  abdGrad.addColorStop(0.4, '#cccccc');
+  abdGrad.addColorStop(0.7, '#999');
+  abdGrad.addColorStop(1,   '#555');
+  ctx.fillStyle   = abdGrad;
+  ctx.shadowColor = 'rgba(255,255,255,0.5)';
+  ctx.shadowBlur  = 12;
+  ctx.beginPath();
+  ctx.ellipse(cx, abdY, abdR * 0.75, abdR, 0, 0, TAU);
+  ctx.fill();
+ 
+  // Abdomen pattern lines
+  ctx.strokeStyle = 'rgba(100,100,100,0.5)';
+  ctx.lineWidth   = 0.8;
+  ctx.shadowBlur  = 0;
+  for (let i = 1; i <= 4; i++) {
+    ctx.beginPath();
+    ctx.ellipse(cx, abdY, abdR * 0.75 * (1 - i*0.18), abdR * (1 - i*0.18), 0, 0, TAU);
+    ctx.stroke();
+  }
+ 
+  // === CEPHALOTHORAX (head+thorax) ===
+  const headY = cy - size * 0.15;
+  const headR = size * 0.4;
+  const hGrad = ctx.createRadialGradient(cx - headR*0.25, headY - headR*0.25, headR*0.05, cx, headY, headR);
+  hGrad.addColorStop(0,   '#ffffff');
+  hGrad.addColorStop(0.35,'#dddddd');
+  hGrad.addColorStop(0.7, '#aaaaaa');
+  hGrad.addColorStop(1,   '#666');
+  ctx.fillStyle   = hGrad;
+  ctx.shadowColor = 'rgba(255,255,255,0.6)';
+  ctx.shadowBlur  = 14;
+  ctx.beginPath();
+  ctx.ellipse(cx, headY, headR * 0.8, headR, 0, 0, TAU);
+  ctx.fill();
+ 
+  // Eyes (4 pairs = 8 eyes, show 6 front-facing)
+  ctx.shadowBlur = 0;
+  const eyePositions = [
+    { dx: -0.22, dy: -0.35, r: 0.095 },
+    { dx:  0.22, dy: -0.35, r: 0.095 },
+    { dx: -0.38, dy: -0.18, r: 0.075 },
+    { dx:  0.38, dy: -0.18, r: 0.075 },
+    { dx: -0.14, dy: -0.48, r: 0.065 },
+    { dx:  0.14, dy: -0.48, r: 0.065 },
+  ];
+ 
+  eyePositions.forEach(e => {
+    const ex2 = cx + e.dx * headR;
+    const ey2 = headY + e.dy * headR;
+    const er  = e.r * headR;
+    // Eye whites
+    ctx.fillStyle = 'rgba(0,0,0,0.9)';
+    ctx.beginPath(); ctx.arc(ex2, ey2, er, 0, TAU); ctx.fill();
+    // Eye glow
+    const eg = ctx.createRadialGradient(ex2-er*0.3, ey2-er*0.3, 0, ex2, ey2, er);
+    eg.addColorStop(0,   'rgba(150,220,255,0.9)');
+    eg.addColorStop(0.5, 'rgba(80,160,255,0.4)');
+    eg.addColorStop(1,   'rgba(0,0,0,0)');
+    ctx.fillStyle = eg;
+    ctx.beginPath(); ctx.arc(ex2, ey2, er, 0, TAU); ctx.fill();
+  });
+ 
+  // Spinnerets (small nub at bottom of abdomen)
+  ctx.fillStyle = '#888';
+  ctx.beginPath();
+  ctx.ellipse(cx, abdY + abdR * 0.88, abdR * 0.18, abdR * 0.12, 0, 0, TAU);
+  ctx.fill();
+ 
+  // Silk thread going up to top
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth   = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(cx, abdY + abdR * 0.9);
+  ctx.lineTo(cx, cy - size * 2.5);
+  ctx.stroke();
+ 
+  ctx.restore();
+}
+ 
+// ─── Clock Hands ──────────────────────────────────────────────
+function drawHand(cx, cy, angle, length, width, glowColor, alpha) {
+  ctx.save();
+  ctx.globalAlpha  = alpha;
+  ctx.strokeStyle  = '#ffffff';
+  ctx.lineWidth    = width;
+  ctx.lineCap      = 'round';
+  ctx.shadowColor  = glowColor;
+  ctx.shadowBlur   = 18;
+ 
+  const ex = cx + Math.cos(angle) * length;
+  const ey = cy + Math.sin(angle) * length;
+  // Counter-balance (short part behind center)
+  const bx = cx - Math.cos(angle) * length * 0.15;
+  const by = cy - Math.sin(angle) * length * 0.15;
+ 
+  ctx.beginPath();
+  ctx.moveTo(bx, by);
+  ctx.lineTo(ex, ey);
+  ctx.stroke();
+ 
+  // Center cap
+  ctx.fillStyle   = '#fff';
+  ctx.shadowBlur  = 20;
+  ctx.beginPath();
+  ctx.arc(cx, cy, width * 1.8, 0, TAU);
+  ctx.fill();
+ 
+  ctx.restore();
+}
+ 
+function drawTick(angle, long) {
+  ctx.save();
+  ctx.strokeStyle = long ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.2)';
+  ctx.lineWidth   = long ? 1.5 : 0.8;
+  const r1 = R * 0.94, r2 = R * (long ? 0.86 : 0.91);
+  const p1 = polar(CX, CY, r1, angle);
+  const p2 = polar(CX, CY, r2, angle);
+  ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+  ctx.restore();
+}
+ 
+// ─── Main Render ──────────────────────────────────────────────
+let gearRot = 0;
+ 
+function render() {
+  const now  = new Date();
+  const ms   = now.getMilliseconds();
+  const sec  = now.getSeconds()  + ms / 1000;
+  const min  = now.getMinutes()  + sec / 60;
+  const hour = (now.getHours() % 12) + min / 60;
+  const t    = performance.now() * 0.001;
+ 
+  gearRot = t * 0.3;
+ 
+  ctx.clearRect(0, 0, W, H);
+  drawBackground();
+ 
+  // Tick marks
+  for (let i = 0; i < 60; i++) {
+    const a = (i / 60) * TAU - TAU / 4;
+    drawTick(a, i % 5 === 0);
+  }
+ 
+  drawNumbers();
+  drawMainWeb(t);
+ 
+  // Three gear-webs: minute gear, hour gear, small seconds gear
+  const spiderSize = R * 0.24;
+  const g1r = R * 0.27, g1x = CX - R * 0.06, g1y = CY + R * 0.05;
+  const g2r = R * 0.18, g2x = CX + R * 0.22, g2y = CY + R * 0.16;
+  const g3r = R * 0.13, g3x = CX - R * 0.18, g3y = CY + R * 0.23;
+ 
+  drawGearWeb(g1x, g1y, g1r, g1r*0.78, 16, 5, gearRot, 0.7);
+  drawGearWeb(g2x, g2y, g2r, g2r*0.78, 12, 4, -gearRot * 1.3, 0.6);
+  drawGearWeb(g3x, g3y, g3r, g3r*0.78, 10, 3,  gearRot * 1.8, 0.5);
+ 
+  // Spider at center (slightly below clock center)
+  drawSpider(CX, CY + R * 0.04, spiderSize, t);
+ 
+  // Clock hands — drawn on TOP of spider
+  const secAngle  = (sec  / 60)  * TAU - TAU / 4;
+  const minAngle  = (min  / 60)  * TAU - TAU / 4;
+  const hourAngle = (hour / 12)  * TAU - TAU / 4;
+ 
+  // Second hand
+  drawHand(CX, CY, secAngle,  R * 0.78, 1.2, 'rgba(200,220,255,0.9)', 0.85);
+  // Minute hand
+  drawHand(CX, CY, minAngle,  R * 0.68, 2.2, 'rgba(255,255,255,0.8)', 0.95);
+  // Hour hand
+  drawHand(CX, CY, hourAngle, R * 0.48, 3.5, 'rgba(255,255,255,0.8)', 0.95);
+ 
+  requestAnimationFrame(render);
+}
+ 
+render();
+</script>
+</body>
+</html>
+ 
